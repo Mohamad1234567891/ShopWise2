@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -16,6 +17,8 @@ from src.constants import constants
 from src.gui.components.card import ProductCard
 from src.gui.components.emoji_icon import emoji_icon
 from src.gui.components.loading import SmallLoader
+from src.gui.components.right_sidebar import RightSidebar
+from src.gui.components.saved_card import SidebarProductCard
 from src.gui.components.scroll import ScrollContainer
 from src.gui.components.search_bar import SearchBar
 from src.gui.core import gui_scrape_worker
@@ -29,6 +32,7 @@ class Window(QMainWindow):
     def __init__(self):
         super().__init__()
         self.worker = None
+        self._saved_cards: dict[str, SidebarProductCard] = {}
 
         self.setWindowTitle("ShopWise")
         self.setWindowIcon(emoji_icon("🛒"))
@@ -38,7 +42,12 @@ class Window(QMainWindow):
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
 
-        self.layout = QVBoxLayout(central_widget)
+        root_layout = QHBoxLayout(central_widget)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        main_content_widget = QWidget()
+        self.layout = QVBoxLayout(main_content_widget)
         self.layout.setContentsMargins(20, 20, 30, 20)
         self.layout.setSpacing(12)
 
@@ -152,6 +161,126 @@ class Window(QMainWindow):
         self.scroll_container = ScrollContainer()
         self.layout.addWidget(self.scroll_container)
 
+        root_layout.addWidget(main_content_widget, stretch=1)
+
+        self.right_sidebar = RightSidebar()
+        self._init_saved_cards_area()
+        self._load_sample_saved_cards()  # <-- Example cards to preview right away
+        root_layout.addWidget(self.right_sidebar)
+
+    def _init_saved_cards_area(self):
+        self.saved_header_label = QLabel("SAVED (0)")
+        self.saved_header_label.setStyleSheet("""
+            QLabel {
+                color: #94a3b8;
+                font-size: 11px;
+                font-weight: 700;
+                letter-spacing: 1px;
+                background: transparent;
+            }
+        """)
+        self.right_sidebar.add_widget(self.saved_header_label)
+
+        self.saved_scroll_area = QScrollArea()
+        self.saved_scroll_area.setWidgetResizable(True)
+        self.saved_scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.saved_scroll_area.setStyleSheet("""
+            QScrollArea {
+                border: none;
+                background: transparent;
+            }
+            QScrollBar:vertical {
+                background: transparent;
+                width: 6px;
+            }
+            QScrollBar::handle:vertical {
+                background: #334155;
+                border-radius: 3px;
+                min-height: 20px;
+            }
+            QScrollBar::handle:vertical:hover {
+                background: #38bdf8;
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+                height: 0px;
+            }
+        """)
+
+        self.saved_cards_widget = QWidget()
+        self.saved_cards_widget.setStyleSheet("background: transparent;")
+        self.saved_cards_layout = QVBoxLayout(self.saved_cards_widget)
+        self.saved_cards_layout.setContentsMargins(0, 0, 2, 0)
+        self.saved_cards_layout.setSpacing(8)
+        self.saved_cards_layout.addStretch()
+
+        self.saved_scroll_area.setWidget(self.saved_cards_widget)
+        self.right_sidebar.add_widget(self.saved_scroll_area)
+
+    def _load_sample_saved_cards(self):
+        """Temporary sample cards so you can see the saved card style in the sidebar."""
+        sample_products = [
+            {
+                "storeName": "Amazon",
+                "productName": "Samsung Galaxy S25 256GB",
+                "imageURL": "",
+                "price": "$799",
+                "rating": 4.7,
+                "ratingAmount": "1,240",
+                "productURL": "https://example.com/s25",
+                "color": "blue",
+            },
+            {
+                "storeName": "Best Buy",
+                "productName": "Apple iPhone 16 128GB",
+                "imageURL": "",
+                "price": "$729",
+                "rating": 4.5,
+                "ratingAmount": "890",
+                "productURL": "https://example.com/iphone16",
+                "color": "gold",
+            },
+        ]
+        for item in sample_products:
+            self.add_saved_card(item)
+
+    def _refresh_saved_counter(self):
+        self.saved_header_label.setText(f"SAVED ({len(self._saved_cards)})")
+
+    def add_saved_card(self, product: dict):
+        key = str(product.get("productURL") or product.get("productName") or "")
+        if not key or key in self._saved_cards:
+            return
+
+        saved_card = SidebarProductCard(
+            product.get("storeName", ""),
+            product.get("productName", ""),
+            product.get("imageURL", ""),
+            product.get("price", ""),
+            product.get("rating", 0),
+            product.get("ratingAmount", "N/A"),
+            "view Offer",
+            product.get("productURL", ""),
+            product.get("color", "white"),
+            parent=self.saved_cards_widget,
+        )
+        saved_card.removed.connect(self.remove_saved_card)
+
+        insert_pos = max(0, self.saved_cards_layout.count() - 1)
+        self.saved_cards_layout.insertWidget(insert_pos, saved_card)
+        self._saved_cards[key] = saved_card
+        self._refresh_saved_counter()
+
+    def remove_saved_card(self, key: str):
+        card = self._saved_cards.pop(key, None)
+        if card is None:
+            return
+
+        card.cancel_image()
+        self.saved_cards_layout.removeWidget(card)
+        card.setParent(None)
+        card.deleteLater()
+        self._refresh_saved_counter()
+
     def on_search(self, query):  # note: plain def, not async
         if self.worker is not None and self.worker.isRunning():
             return  # ignore a second search while one is running
@@ -199,9 +328,12 @@ class Window(QMainWindow):
 
 def start_gui():
     """Starts the graphical user interface"""
-
     app = QApplication(sys.argv)
     app.setWindowIcon(emoji_icon("🛒"))
     window = Window()
     window.show()
     sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    start_gui()
