@@ -1,0 +1,10 @@
+PySide6
+Playwright
+bs4
+httpx
+curl_cffi
+lxml
+nltk
+requests
+langdetect
+argostranslate
