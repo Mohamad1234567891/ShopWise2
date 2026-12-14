@@ -17,6 +17,7 @@ from src.constants import constants
 from src.gui.components.card import ProductCard
 from src.gui.components.emoji_icon import emoji_icon
 from src.gui.components.loading import SmallLoader
+from src.gui.components.left_sidebar import LeftSidebar
 from src.gui.components.right_sidebar import RightSidebar
 from src.gui.components.saved_card import SidebarProductCard
 from src.gui.components.scroll import ScrollContainer
@@ -45,6 +46,8 @@ class Window(QMainWindow):
         root_layout = QHBoxLayout(central_widget)
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
+        self.left_sidebar = LeftSidebar()
+        root_layout.addWidget(self.left_sidebar)
 
         main_content_widget = QWidget()
         self.layout = QVBoxLayout(main_content_widget)
