@@ -1,0 +1,83 @@
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton
+
+
+class SidebarHistoryCard(QFrame):
+
+    remove_requested = Signal(str)
+
+    def __init__(self, product_name: str, parent=None):
+        super().__init__(parent)
+
+        self.product_name = product_name
+
+        self.setObjectName("SidebarHistoryCard")
+        self.setMinimumHeight(58)
+        self.setMaximumHeight(72)
+
+        # Main layout
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 8, 10, 8)
+        layout.setSpacing(8)
+
+        # Product name
+        self.name_label = QLabel(product_name)
+        self.name_label.setObjectName("ProductName")
+        self.name_label.setWordWrap(False)
+        self.name_label.setToolTip(product_name)
+
+        layout.addWidget(self.name_label, 1)
+
+        # Remove button
+        self.remove_button = QPushButton("×")
+        self.remove_button.setObjectName("RemoveButton")
+        self.remove_button.setFixedSize(28, 28)
+        self.remove_button.setCursor(Qt.PointingHandCursor)
+        self.remove_button.setToolTip("Remove product")
+
+        self.remove_button.clicked.connect(
+            lambda: self.remove_requested.emit(self.product_name)
+        )
+
+        layout.addWidget(self.remove_button)
+
+        # Card styling
+        self.setStyleSheet("""
+            QFrame#SidebarHistoryCard {
+                background-color: #202331;
+                border: 1px solid #303447;
+                border-radius: 12px;
+            }
+
+            QFrame#SidebarHistoryCard:hover {
+                background-color: #292d40;
+                border: 1px solid #8057d9;
+            }
+
+            QLabel#ProductName {
+                color: #f1f2f7;
+                font-size: 13px;
+                font-weight: 600;
+                background: transparent;
+                border: none;
+            }
+
+            QPushButton#RemoveButton {
+                background: transparent;
+                color: #a5a8b8;
+                font-size: 21px;
+                font-weight: 400;
+                border: none;
+                border-radius: 7px;
+            }
+
+            QPushButton#RemoveButton:hover {
+                background-color: #49303a;
+                color: #ff707e;
+            }
+
+            QPushButton#RemoveButton:pressed {
+                background-color: #63313b;
+            }
+        """)
