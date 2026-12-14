@@ -1,7 +1,13 @@
 import webbrowser
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QColor, QPixmap
+
+from PySide6.QtCore import (
+    Qt, QUrl, QSize, QEvent, QByteArray,
+    QEasingCurve, QPropertyAnimation, QSequentialAnimationGroup, QPoint, QParallelAnimationGroup,
+)
+from PySide6.QtGui import QColor, QPixmap, QIcon, QPainter
+from PySide6.QtSvg import QSvgRenderer
+from pathlib import Path
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
     QApplication,
@@ -11,6 +17,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QVBoxLayout,
+    QGraphicsOpacityEffect,
 )
 
 from src.operations import string_operations
@@ -32,6 +39,22 @@ class ProductCard(QFrame):
                 QNetworkRequest.RedirectPolicy.NoLessSafeRedirectPolicy
             )
         return cls._network_manager
+
+    @staticmethod
+    def create_bookmark_icon(svg_path, color):
+        svg_data = Path(svg_path).read_text(encoding="utf-8")
+        svg_data = svg_data.replace("#e3e3e3", color)
+
+        renderer = QSvgRenderer(QByteArray(svg_data.encode("utf-8")))
+
+        pixmap = QPixmap(48, 48)
+        pixmap.fill(Qt.transparent)
+
+        painter = QPainter(pixmap)
+        renderer.render(painter)
+        painter.end()
+
+        return QIcon(pixmap)
 
     def __init__(
         self,
@@ -162,6 +185,48 @@ class ProductCard(QFrame):
         """)
         self.main_layout.addWidget(self.title_label)
 
+        # Bookmark button
+        self.bookmark_btn = QPushButton()
+        self.bookmark_btn.setFixedSize(32, 32)
+        self.bookmark_btn.setCursor(Qt.PointingHandCursor)
+
+        assets_path = Path(__file__).resolve().parents[2] / "assets"
+
+        empty_svg = assets_path / "bookmark_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"
+        filled_svg = assets_path / "bookmark_24dp_E3E3E3_FILL1_wght400_GRAD0_opsz24.svg"
+
+        self.bookmark_empty_icon = self.create_bookmark_icon(empty_svg, "#000000")
+        self.bookmark_empty_hover_icon = self.create_bookmark_icon(empty_svg, "#60A5FA")
+
+        self.bookmark_filled_icon = self.create_bookmark_icon(filled_svg, "#2563EB")
+        self.bookmark_filled_hover_icon = self.create_bookmark_icon(filled_svg, "#EF4444")
+
+        self.bookmark_btn.setIcon(self.bookmark_empty_icon)
+        self.is_bookmarked = False
+        self.bookmark_btn.installEventFilter(self)
+        self.bookmark_hovered = False
+        self.bookmark_btn.setIconSize(QSize(24, 24))
+
+        self.bookmark_btn.setStyleSheet("""
+            QPushButton {
+                background: transparent;
+                border: none;
+            }
+            QPushButton:hover {
+                background-color: rgba(37, 99, 235, 0.10);
+                border-radius: 8px;
+            }
+        """)
+
+        self.main_layout.addWidget(
+            self.bookmark_btn, alignment=Qt.AlignRight
+        )
+
+        if self.__class__.__name__ == "SidebarProductCard":
+            self.bookmark_btn.hide()
+
+        self.bookmark_btn.clicked.connect(self.bookmark_click)
+
         # Rating Count (right under the product name)
         self.rating_count_label = QLabel(ProductCard.format_rating_count(rating_amount))
         self.rating_count_label.setStyleSheet(f"""
@@ -255,9 +320,167 @@ class ProductCard(QFrame):
         self.shadow.setBlurRadius(15)
         self.shadow.setColor(self.base_glow_color)
 
+    def update_bookmark_icon(self):
+        if self.is_bookmarked:
+            if self.bookmark_hovered:
+                icon = self.bookmark_filled_hover_icon
+            else:
+                icon = self.bookmark_filled_icon
+        else:
+            if self.bookmark_hovered:
+                icon = self.bookmark_empty_hover_icon
+            else:
+                icon = self.bookmark_empty_icon
+
+        self.bookmark_btn.setIcon(icon)
+
+    def animate_bookmark_click(self):
+        if hasattr(self, "bookmark_animation"):
+            self.bookmark_animation.stop()
+
+        self.bookmark_animation = QSequentialAnimationGroup(self)
+
+        first = QPropertyAnimation(self.bookmark_btn, b"iconSize")
+        first.setDuration(110)
+        first.setStartValue(self.bookmark_btn.iconSize())
+        first.setEndValue(QSize(30, 30))
+        first.setEasingCurve(QEasingCurve.OutBack)
+
+        second = QPropertyAnimation(self.bookmark_btn, b"iconSize")
+        second.setDuration(140)
+        second.setStartValue(QSize(30, 30))
+
+        final_size = 27 if self.bookmark_hovered else 24
+        second.setEndValue(QSize(final_size, final_size))
+        second.setEasingCurve(QEasingCurve.OutCubic)
+
+        self.bookmark_animation.addAnimation(first)
+        self.bookmark_animation.addAnimation(second)
+        self.bookmark_animation.start()
+
+
+    def animate_bookmark_sparkle(self):
+        """Blue sparkle particles appear around the bookmark when saved."""
+        import math
+        import random
+
+        center = self.bookmark_btn.mapTo(
+            self, self.bookmark_btn.rect().center()
+        )
+
+        for i in range(8):
+            angle = math.radians(i * 45)
+            distance = random.randint(25, 38)
+
+            sparkle = QLabel("✦", self)
+            sparkle.setStyleSheet("""
+                color: #3B82F6;
+                background: transparent;
+                font-size: 13px;
+                font-weight: bold;
+            """)
+            sparkle.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            sparkle.adjustSize()
+
+            start_x = center.x() - sparkle.width() // 2
+            start_y = center.y() - sparkle.height() // 2
+
+            end_x = start_x + int(math.cos(angle) * distance)
+            end_y = start_y + int(math.sin(angle) * distance)
+
+            sparkle.move(start_x, start_y)
+            sparkle.show()
+            sparkle.raise_()
+
+            opacity = QGraphicsOpacityEffect(sparkle)
+            sparkle.setGraphicsEffect(opacity)
+
+            group = QParallelAnimationGroup(self)
+
+            move = QPropertyAnimation(sparkle, b"pos")
+            move.setDuration(550)
+            move.setStartValue(QPoint(start_x, start_y))
+            move.setEndValue(QPoint(end_x, end_y))
+            move.setEasingCurve(QEasingCurve.OutCubic)
+
+            fade = QPropertyAnimation(opacity, b"opacity")
+            fade.setDuration(550)
+            fade.setStartValue(1.0)
+            fade.setEndValue(0.0)
+
+            group.addAnimation(move)
+            group.addAnimation(fade)
+            group.finished.connect(sparkle.deleteLater)
+            group.finished.connect(group.deleteLater)
+            group.start()
+
+    def animate_bookmark_remove(self):
+        """Shrink the blue bookmark, switch to empty, then restore its size."""
+
+        # Stop any previous bookmark animation
+        if hasattr(self, "bookmark_animation"):
+            self.bookmark_animation.stop()
+
+        if hasattr(self, "bookmark_remove_animation"):
+            self.bookmark_remove_animation.stop()
+
+        self.bookmark_remove_animation = QSequentialAnimationGroup(self)
+
+        # Phase 1: Shrink the blue bookmark
+        shrink = QPropertyAnimation(self.bookmark_btn, b"iconSize")
+        shrink.setDuration(110)
+        shrink.setStartValue(self.bookmark_btn.iconSize())
+        shrink.setEndValue(QSize(17, 17))
+        shrink.setEasingCurve(QEasingCurve.InCubic)
+
+        # Phase 2: Restore the empty bookmark
+        restore = QPropertyAnimation(self.bookmark_btn, b"iconSize")
+        restore.setDuration(140)
+        restore.setStartValue(QSize(17, 17))
+        restore.setEndValue(QSize(24, 24))
+        restore.setEasingCurve(QEasingCurve.OutBack)
+
+        # Switch from blue filled to empty icon between the two phases
+        shrink.finished.connect(self.update_bookmark_icon)
+
+        self.bookmark_remove_animation.addAnimation(shrink)
+        self.bookmark_remove_animation.addAnimation(restore)
+        self.bookmark_remove_animation.start()
+
+    def eventFilter(self, obj, event):
+        if obj == self.bookmark_btn:
+            if event.type() == QEvent.Enter:
+                self.bookmark_hovered = True
+                self.update_bookmark_icon()
+                self.animate_bookmark_size(24, 27, 150)
+
+            elif event.type() == QEvent.Leave:
+                self.bookmark_hovered = False
+                self.update_bookmark_icon()
+                self.animate_bookmark_size(27, 24, 150)
+
+        return super().eventFilter(obj, event)
+
     def _open_url(self):
         if self.button_url:
             webbrowser.open(self.button_url)
+
+    def bookmark_click(self):
+        self.is_bookmarked = not self.is_bookmarked
+
+        self.update_bookmark_icon()
+
+        if self.is_bookmarked:
+            if hasattr(self, "bookmark_remove_animation"):
+                self.bookmark_remove_animation.stop()
+
+            self.animate_bookmark_click()
+            self.animate_bookmark_sparkle()
+            print("Bookmark clicked: Saved")
+
+        else:
+            self.animate_bookmark_remove()
+            print("Bookmark clicked: Removed")
 
     # --- Image loading ---
     def _show_no_image(self):
@@ -371,3 +594,8 @@ class ProductCard(QFrame):
             "#e11d48",
             "Frequent buyer complaints.",
         )
+
+
+
+
+

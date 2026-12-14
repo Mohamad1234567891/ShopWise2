@@ -89,9 +89,35 @@ class SearchBar(QWidget):
         """)
         layout.addWidget(self.search_btn)
 
+        # Continue Search button
+        self.continue_search_btn = QPushButton("Continue Search")
+        self.continue_search_btn.setFixedSize(145, 38)
+        self.continue_search_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.continue_search_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #e8f0fe;
+                color: #1e3a5f;
+                font-size: 12px;
+                font-weight: 600;
+                border-radius: 19px;
+                border: 1px solid #c5d5eb;
+            }
+            QPushButton:hover {
+                background-color: #d6e5fa;
+            }
+            QPushButton:pressed {
+                background-color: #c5d9f5;
+            }
+        """)
+        layout.addWidget(self.continue_search_btn)
+
         self.input_field.textChanged.connect(self._on_text_changed)
         self.input_field.returnPressed.connect(self._on_submit)
         self.search_btn.clicked.connect(self._on_submit)
+        self.continue_search_btn.clicked.connect(self.continuous_click)
+
+    def continuous_click(self):
+        print("Continue Search clicked")
 
     def set_suggestions(self, words: list):
         completer = QCompleter(words, self)
