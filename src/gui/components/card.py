@@ -1,23 +1,31 @@
 import webbrowser
-
+from pathlib import Path
 
 from PySide6.QtCore import (
-    Qt, QUrl, QSize, QEvent, QByteArray,
-    QEasingCurve, QPropertyAnimation, QSequentialAnimationGroup, QPoint, QParallelAnimationGroup,
+    QByteArray,
+    QEasingCurve,
+    QEvent,
+    QParallelAnimationGroup,
+    QPoint,
+    QPropertyAnimation,
+    QSequentialAnimationGroup,
+    QSize,
+    Qt,
+    QUrl,
+    Signal,
 )
-from PySide6.QtGui import QColor, QPixmap, QIcon, QPainter
-from PySide6.QtSvg import QSvgRenderer
-from pathlib import Path
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QGraphicsDropShadowEffect,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QVBoxLayout,
-    QGraphicsOpacityEffect,
 )
 
 from src.operations import string_operations
@@ -27,6 +35,9 @@ class ProductCard(QFrame):
     """Product card for the results grid: store, image, title, price, rating, review
     count, warning badges and a 'View Offer' button, themed with the color assigned by
     the scoring legend."""
+
+    # Emitted when the user clicks the bookmark button: True = bookmarked.
+    bookmark_toggled = Signal(bool)
 
     # One network manager shared by all cards (instead of one per card)
     _network_manager = None
@@ -311,14 +322,22 @@ class ProductCard(QFrame):
     def enterEvent(self, event):
         """Intensifies color glow and spreads blur on hover."""
         super().enterEvent(event)
-        self.shadow.setBlurRadius(35)
-        self.shadow.setColor(self.hover_glow_color)
+        self._set_glow(35, self.hover_glow_color)
 
     def leaveEvent(self, event):
         """Restores default ambient glow when mouse leaves."""
         super().leaveEvent(event)
-        self.shadow.setBlurRadius(15)
-        self.shadow.setColor(self.base_glow_color)
+        self._set_glow(15, self.base_glow_color)
+
+    def _set_glow(self, blur_radius, color):
+        # A card can replace its glow with another graphics effect (the sidebar card
+        # uses a fade animation instead); Qt then deletes the shadow, so it must not
+        # be touched anymore.
+        shadow = getattr(self, "shadow", None)
+        if shadow is None or self.graphicsEffect() is not shadow:
+            return
+        shadow.setBlurRadius(blur_radius)
+        shadow.setColor(color)
 
     def update_bookmark_icon(self):
         if self.is_bookmarked:
@@ -461,6 +480,24 @@ class ProductCard(QFrame):
 
         return super().eventFilter(obj, event)
 
+    def animate_bookmark_size(self, start, end, duration):
+        """Smoothly grows/shrinks the bookmark icon (used on hover)."""
+        if hasattr(self, "bookmark_hover_animation"):
+            self.bookmark_hover_animation.stop()
+
+        self.bookmark_hover_animation = QPropertyAnimation(self.bookmark_btn, b"iconSize")
+        self.bookmark_hover_animation.setDuration(duration)
+        self.bookmark_hover_animation.setStartValue(self.bookmark_btn.iconSize())
+        self.bookmark_hover_animation.setEndValue(QSize(end, end))
+        self.bookmark_hover_animation.setEasingCurve(QEasingCurve.OutCubic)
+        self.bookmark_hover_animation.start()
+
+    def set_bookmarked(self, bookmarked: bool):
+        """Sets the bookmark state without animation or signal (e.g. a result that is
+        already bookmarked, or a bookmark removed from the sidebar)."""
+        self.is_bookmarked = bool(bookmarked)
+        self.update_bookmark_icon()
+
     def _open_url(self):
         if self.button_url:
             webbrowser.open(self.button_url)
@@ -476,11 +513,11 @@ class ProductCard(QFrame):
 
             self.animate_bookmark_click()
             self.animate_bookmark_sparkle()
-            print("Bookmark clicked: Saved")
 
         else:
             self.animate_bookmark_remove()
-            print("Bookmark clicked: Removed")
+
+        self.bookmark_toggled.emit(self.is_bookmarked)
 
     # --- Image loading ---
     def _show_no_image(self):
@@ -491,11 +528,12 @@ class ProductCard(QFrame):
 
     def _load_image(self, url: str):
         self.reply = None
-        if not url:
-            self._show_no_image()
+        qurl = QUrl(str(url or ""))
+        if not qurl.isValid() or qurl.scheme() not in ("http", "https"):
+            self._show_no_image()  # e.g. 'N/A' when the store page had no image
             return
 
-        request = QNetworkRequest(QUrl(url))
+        request = QNetworkRequest(qurl)
         request.setHeader(
             QNetworkRequest.KnownHeaders.UserAgentHeader,
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -527,9 +565,10 @@ class ProductCard(QFrame):
         if reply is not None:
             try:
                 reply.finished.disconnect(self._on_image_downloaded)
+                if reply.isRunning():
+                    reply.abort()
             except (TypeError, RuntimeError):
-                pass
-            reply.abort()
+                pass  # the reply already finished and was deleted
 
     # --- Badge Helper ---
     @staticmethod

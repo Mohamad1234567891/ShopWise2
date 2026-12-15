@@ -12,7 +12,7 @@ import time
 
 from src.constants import constants, regex_constants
 from src.core import settings
-from src.core.data_acquisition import async_session, javascripts
+from src.core.data_acquisition import async_session, page_actions
 from src.core.data_acquisition.async_slots_manager import AsyncSlotsManager
 from src.helpers import http_helper
 from src.operations import html_operations, url_operations
@@ -346,16 +346,9 @@ class Fetcher:
                 if self.context is None:
                     raise RuntimeError("creating the browser context timed out")
 
-                # Injecting a javascript lambda function to the webpage before it loads,
-                # that overwrites the navigator.webdriver and make it return undefined
-                # instead of true. The navigator.webdriver detects automation software
-                # and returns true when it detects that.
-                await safe_call(
-                    self.context.add_init_script(
-                        "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
-                    ),
-                    10,
-                )
+                # navigator.webdriver (which tells websites that the browser is
+                # automated) is already hidden by the
+                # --disable-blink-features=AutomationControlled launch flag above.
 
                 # Intercepting heavy media(videos, fonts, etc.), and tracker
                 # software(Google Analytics, Facebook pixels, etc.), so that the page is
@@ -566,7 +559,7 @@ class Fetcher:
         )
         while True:
             count = await safe_call(
-                page.evaluate(javascripts.COUNT_JS), PAGE_CALL_TIMEOUT
+                page_actions.count_elements(page), PAGE_CALL_TIMEOUT
             )
             if (
                 count is None
@@ -617,7 +610,7 @@ class Fetcher:
             # page, once you scroll it loads more, to we try to scroll through the page
             # to load everything
             if scroll:
-                await safe_call(page.evaluate(javascripts.SCROLL_JS), PAGE_CALL_TIMEOUT)
+                await safe_call(page_actions.scroll_through(page), PAGE_CALL_TIMEOUT)
                 await self.wait_until_page_loads(
                     page, inflight, 3.0, 0.4
                 )  # wait until everything loads(after scrolling)
@@ -627,9 +620,7 @@ class Fetcher:
             # the reviews
             if open_reviews and settings.GET_REVIEWS:
                 clicked = await safe_call(
-                    page.evaluate(
-                        javascripts.CLICK_REVIEW_TAB_JS, javascripts.REVIEW_WORDS_JS
-                    ),
+                    page_actions.click_review_tab(page),
                     PAGE_CALL_TIMEOUT,
                 )
 
@@ -639,10 +630,7 @@ class Fetcher:
                 # Trying to find a more reviews button to click
                 for _ in range(settings.MAX_REVIEW_PAGES or 30):
                     before_clicking = await safe_call(
-                        page.evaluate(
-                            javascripts.CLICK_MORE_REVIEWS_JS,
-                            javascripts.REVIEW_WORDS_JS,
-                        ),
+                        page_actions.click_more_reviews(page),
                         PAGE_CALL_TIMEOUT,
                     )
 
@@ -658,7 +646,7 @@ class Fetcher:
                     # before_clicking variable then that means that the button we
                     # clicked did nothing
                     current_count = await safe_call(
-                        page.evaluate(javascripts.COUNT_JS), PAGE_CALL_TIMEOUT
+                        page_actions.count_elements(page), PAGE_CALL_TIMEOUT
                     )
                     if current_count is None or current_count <= before_clicking:
                         break
@@ -667,10 +655,7 @@ class Fetcher:
                     # if the button is successffully clicked, we scroll to the button of
                     # the page to make sure that everything is loaded.
                     await safe_call(
-                        page.evaluate(
-                            "window.scrollTo(0, document.documentElement.scrollHeight)"
-                        ),
-                        PAGE_CALL_TIMEOUT,
+                        page_actions.scroll_to_bottom(page), PAGE_CALL_TIMEOUT
                     )
                     await self.wait_until_page_loads(page, inflight, 2.0, 0.4)
 

@@ -1,26 +1,33 @@
 """
-Command-line entry point of ShopWise. Parses the arguments, applies them to the
-settings, runs the scraping pipeline for the searched product, scores and color-codes
-the results and hands them to cli_renderer for display. Afterwards it offers an
-interactive loop to search for another product without restarting. Running 'python -m
-src.cli GUI' starts the graphical interface instead.
+Command-line entry point of ShopWise2. Applies the saved settings and the arguments,
+runs the scraping pipeline for the searched product (or shows its cached results),
+scores and color-codes the results and hands them to cli_renderer for display, where
+products can be opened or bookmarked and the search made a continuous search.
+Afterwards it offers an interactive loop to search for another product without
+restarting. --bookmarks, --continuous-searches and --settings open the ShopWise2
+menus (cli_menus). Running 'python -m src.cli GUI' starts the graphical interface.
 """
 
 import asyncio
 import multiprocessing
 import time
 
-from src.core import arguments_parser, cli_renderer, settings
+from src.core import arguments_parser, cli_menus, cli_renderer, settings
 from src.core.data_acquisition import async_session
 from src.core.data_acquisition.scraping import scraper
 from src.core.data_analysis import statistical_analysis
+from src.database import caches, user_settings
 from src.gui.core import window
+from src.services import app_services
 
 
 # ================================================================ MAIN
 async def main():
     args = arguments_parser.parse_arguments()
 
+    # The settings saved from the Settings panel / menu first, then the options given
+    # on this command line (they only apply to this run).
+    user_settings.apply_saved_settings()
     settings.update_settings(
         args.max_products,
         args.max_search,
@@ -37,7 +44,21 @@ async def main():
     )
 
     if args.product_name.lower() == "gui":
-        window.start_gui()
+        window.start_gui(apply_saved_settings=False)
+        return
+
+    # ShopWise2: expired caches are deleted and the background service is started
+    # while continuous searches exist.
+    app_services.on_app_start()
+    cli_menus.print_alerts_summary()
+
+    if args.settings:
+        cli_menus.settings_menu()
+    if args.bookmarks:
+        cli_menus.bookmarks_menu()
+    if args.continuous_searches:
+        cli_menus.continuous_searches_menu()
+    if not args.product_name:
         return
 
     # after doing our first run if this remained true then the user have searched for a
@@ -56,14 +77,25 @@ async def main():
                 "[!] curl_cffi is not installed -> every page goes through the browser (slower). pip install curl_cffi"
             )
 
-        products, stats = await scraper.start_scraping(
-            args.product_name if first_run else input("Enter a product name: ")
-        )
+        query = args.product_name if first_run else input("Enter a product name: ")
         first_run = False
+        if not query.strip():
+            print("[-] Please enter the product you wish to buy.")
+            continue
+
+        # Searched before (and still valid): use the cached results instantly.
+        cached = caches.get_cached_results(query)
+        if cached:
+            print("[*] Showing the cached results of this search.")
+            new_search = cli_renderer.display_on_cli(cached, query=query)
+            continue
+
+        products, stats = await scraper.start_scraping(query)
 
         products_analyzed = statistical_analysis.analyze_results(products)
+        caches.save_search_results(query, products_analyzed)
 
-        new_search = cli_renderer.display_on_cli(products_analyzed)
+        new_search = cli_renderer.display_on_cli(products_analyzed, query=query)
 
         if settings.VERBOSE:
             print(

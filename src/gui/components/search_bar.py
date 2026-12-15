@@ -17,6 +17,7 @@ class SearchBar(QWidget):
 
     text_changed = Signal(str)
     search_submitted = Signal(str)
+    continuous_search_requested = Signal()
 
     def __init__(self, suggestions=None, parent=None):
         super().__init__(parent)
@@ -89,8 +90,9 @@ class SearchBar(QWidget):
         """)
         layout.addWidget(self.search_btn)
 
-        # Continue Search button
-        self.continue_search_btn = QPushButton("Continue Search")
+        # Continues Search button: keeps re-running the displayed search in the
+        # background. Enabled only while search results are displayed.
+        self.continue_search_btn = QPushButton("Continues Search")
         self.continue_search_btn.setFixedSize(145, 38)
         self.continue_search_btn.setCursor(QCursor(Qt.PointingHandCursor))
         self.continue_search_btn.setStyleSheet("""
@@ -108,7 +110,13 @@ class SearchBar(QWidget):
             QPushButton:pressed {
                 background-color: #c5d9f5;
             }
+            QPushButton:disabled {
+                background-color: #f1f5f9;
+                color: #94a3b8;
+                border: 1px solid #e2e8f0;
+            }
         """)
+        self.continue_search_btn.setEnabled(False)
         layout.addWidget(self.continue_search_btn)
 
         self.input_field.textChanged.connect(self._on_text_changed)
@@ -117,7 +125,11 @@ class SearchBar(QWidget):
         self.continue_search_btn.clicked.connect(self.continuous_click)
 
     def continuous_click(self):
-        print("Continue Search clicked")
+        self.continuous_search_requested.emit()
+
+    def set_continuous_search_available(self, available: bool, tooltip: str = ""):
+        self.continue_search_btn.setEnabled(available)
+        self.continue_search_btn.setToolTip(tooltip)
 
     def set_suggestions(self, words: list):
         completer = QCompleter(words, self)

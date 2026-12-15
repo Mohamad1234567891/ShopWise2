@@ -1,28 +1,40 @@
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
 from src.constants import constants
+from src.core import settings
+from src.database import (
+    bookmarks,
+    caches,
+    continuous_searches,
+    database,
+    user_settings,
+)
 from src.gui.components.card import ProductCard
 from src.gui.components.emoji_icon import emoji_icon
-from src.gui.components.loading import SmallLoader
 from src.gui.components.left_sidebar import LeftSidebar
+from src.gui.components.loading import SmallLoader
 from src.gui.components.right_sidebar import RightSidebar
 from src.gui.components.saved_card import SidebarProductCard
 from src.gui.components.scroll import ScrollContainer
 from src.gui.components.search_bar import SearchBar
+from src.gui.components.settings_dialog import SettingsDialog
 from src.gui.core import gui_scrape_worker
+from src.services import app_services
 
 
 class Window(QMainWindow):
@@ -168,9 +180,123 @@ class Window(QMainWindow):
 
         self.right_sidebar = RightSidebar()
         self._init_saved_cards_area()
-        self._load_sample_saved_cards()  # <-- Example cards to preview right away
         root_layout.addWidget(self.right_sidebar)
 
+        self._init_persistence()
+
+    # ================================================================ persistence
+    def _init_persistence(self):
+        """Loads the bookmarks and continuous searches saved in the database, makes
+        sure the background service is running and starts the periodic refresh."""
+        self.displayed_query = None  # query whose results are displayed
+        self.displayed_updated_at = None  # cache timestamp of those results
+        self.result_cards = {}  # product key -> ProductCard of the displayed results
+        self.pending_query = None  # query being scraped by the worker
+
+        self.search_bar.continuous_search_requested.connect(
+            self.on_continuous_search_requested
+        )
+        self.left_sidebar.history.card_clicked.connect(
+            self.on_continuous_search_clicked
+        )
+        self.left_sidebar.history.card_removed.connect(
+            self.on_continuous_search_removed
+        )
+        self.left_sidebar.settings_requested.connect(self.open_settings)
+
+        app_services.on_app_start()
+
+        for product in bookmarks.list_bookmarks():
+            self._add_saved_card_widget(product["productKey"], product)
+
+        searches = continuous_searches.list_continuous_searches()
+        for search in searches:
+            self.left_sidebar.history.add_card(search["query"], key=search["id"])
+        self.left_sidebar.refresh_title()
+        self.refresh_from_database()
+
+        self.refresh_timer = QTimer(self)
+        self.refresh_timer.setInterval(settings.GUI_REFRESH_INTERVAL * 1000)
+        self.refresh_timer.timeout.connect(self.refresh_from_database)
+        self.refresh_timer.start()
+
+    def refresh_from_database(self):
+        """Picks up what the background service did while the GUI is open: marks the
+        continuous searches that found something new and re-displays the results the
+        user is looking at when their cache was refreshed."""
+        for search_id, card in list(self.left_sidebar.history.cards.items()):
+            unseen = continuous_searches.unseen_notifications(search_id)
+            card.set_alert(unseen[-1]["message"] if unseen else None)
+
+        if self.displayed_query and (
+            self.worker is None or not self.worker.isRunning()
+        ):
+            updated_at = caches.last_updated(self.displayed_query)
+            if updated_at and updated_at != self.displayed_updated_at:
+                products = caches.get_cached_results(self.displayed_query)
+                if products:
+                    self.display_results(self.displayed_query, products)
+
+    def _update_continuous_button(self):
+        query = self.displayed_query
+        if not query or not self.result_cards:
+            self.search_bar.set_continuous_search_available(False)
+        elif continuous_searches.find_continuous_search(query) is not None:
+            self.search_bar.set_continuous_search_available(
+                False, f"'{query}' is already a continuous search"
+            )
+        else:
+            self.search_bar.set_continuous_search_available(
+                True, f"Keep searching '{query}' in the background every hour"
+            )
+
+    def on_continuous_search_requested(self):
+        if not self.displayed_query or not self.result_cards:
+            return
+        search = app_services.start_continuous_search(self.displayed_query)
+        self.left_sidebar.history.add_card(search["query"], key=search["id"])
+        self.left_sidebar.refresh_title()
+        self._update_continuous_button()
+
+    def on_continuous_search_clicked(self, search_id):
+        search = continuous_searches.get_continuous_search(search_id)
+        if search is None:
+            return
+        continuous_searches.mark_notifications_seen(search_id)
+        card = self.left_sidebar.history.card(search_id)
+        if card is not None:
+            card.set_alert(None)
+
+        self.search_bar.input_field.setText(search["query"])
+        products = caches.get_cached_results(search["query"])
+        if products:
+            self.display_results(search["query"], products)
+        else:
+            self.on_search(search["query"])
+
+    def on_continuous_search_removed(self, search_id):
+        app_services.stop_continuous_search(search_id)
+        self.left_sidebar.refresh_title()
+        self._update_continuous_button()
+
+    # ================================================================ settings
+    def open_settings(self):
+        """Opens the Settings panel; Save stores the edits in the database and
+        applies them right away, Cancel leaves everything unchanged."""
+        dialog = SettingsDialog(settings.current_values(), self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        old_interval = settings.CONTINUOUS_SEARCH_INTERVAL
+        try:
+            user_settings.save_settings(dialog.values())
+        except ValueError as exc:
+            QMessageBox.warning(self, "Invalid setting", str(exc))
+            return
+        if settings.CONTINUOUS_SEARCH_INTERVAL != old_interval:
+            continuous_searches.reschedule(settings.CONTINUOUS_SEARCH_INTERVAL)
+        self.refresh_timer.setInterval(settings.GUI_REFRESH_INTERVAL * 1000)
+
+    # ================================================================ bookmarks
     def _init_saved_cards_area(self):
         self.saved_header_label = QLabel("SAVED (0)")
         self.saved_header_label.setStyleSheet("""
@@ -219,38 +345,15 @@ class Window(QMainWindow):
         self.saved_scroll_area.setWidget(self.saved_cards_widget)
         self.right_sidebar.add_widget(self.saved_scroll_area)
 
-    def _load_sample_saved_cards(self):
-        """Temporary sample cards so you can see the saved card style in the sidebar."""
-        sample_products = [
-            {
-                "storeName": "Amazon",
-                "productName": "Samsung Galaxy S25 256GB",
-                "imageURL": "",
-                "price": "$799",
-                "rating": 4.7,
-                "ratingAmount": "1,240",
-                "productURL": "https://example.com/s25",
-                "color": "blue",
-            },
-            {
-                "storeName": "Best Buy",
-                "productName": "Apple iPhone 16 128GB",
-                "imageURL": "",
-                "price": "$729",
-                "rating": 4.5,
-                "ratingAmount": "890",
-                "productURL": "https://example.com/iphone16",
-                "color": "gold",
-            },
-        ]
-        for item in sample_products:
-            self.add_saved_card(item)
-
     def _refresh_saved_counter(self):
         self.saved_header_label.setText(f"SAVED ({len(self._saved_cards)})")
 
     def add_saved_card(self, product: dict):
-        key = str(product.get("productURL") or product.get("productName") or "")
+        """Bookmarks a product: saves it in the database and adds it to the sidebar."""
+        key = bookmarks.add_bookmark(product)
+        self._add_saved_card_widget(key, product)
+
+    def _add_saved_card_widget(self, key: str, product: dict):
         if not key or key in self._saved_cards:
             return
 
@@ -266,7 +369,7 @@ class Window(QMainWindow):
             product.get("color", "white"),
             parent=self.saved_cards_widget,
         )
-        saved_card.removed.connect(self.remove_saved_card)
+        saved_card.removed.connect(lambda _url, k=key: self.remove_saved_card(k))
 
         insert_pos = max(0, self.saved_cards_layout.count() - 1)
         self.saved_cards_layout.insertWidget(insert_pos, saved_card)
@@ -274,6 +377,12 @@ class Window(QMainWindow):
         self._refresh_saved_counter()
 
     def remove_saved_card(self, key: str):
+        """Removes a bookmark from the database, the sidebar and the result card."""
+        bookmarks.remove_bookmark(key)
+        result_card = self.result_cards.get(key)
+        if result_card is not None:
+            result_card.set_bookmarked(False)
+
         card = self._saved_cards.pop(key, None)
         if card is None:
             return
@@ -284,16 +393,35 @@ class Window(QMainWindow):
         card.deleteLater()
         self._refresh_saved_counter()
 
+    def on_bookmark_toggled(self, product: dict, bookmarked: bool):
+        if bookmarked:
+            self.add_saved_card(product)
+        else:
+            self.remove_saved_card(database.product_key(product))
+
+    # ================================================================ searching
     def on_search(self, query):  # note: plain def, not async
         if self.worker is not None and self.worker.isRunning():
             return  # ignore a second search while one is running
+        if not query or not query.strip():
+            return
+
+        # Searched before (and still valid): show the cached results instantly.
+        cached = caches.get_cached_results(query)
+        if cached:
+            self.display_results(query, cached)
+            return
 
         self.scroll_container.clear()
+        self.result_cards = {}
+        self.displayed_query = None
         self.no_results_label.hide()
+        self._update_continuous_button()
 
         self.loader.start()
         self.loading_hint.show()
 
+        self.pending_query = query
         self.worker = gui_scrape_worker.ScrapeWorker(query, self)
         self.worker.finished_ok.connect(self.on_results)
         self.worker.failed.connect(self.on_error)
@@ -307,6 +435,16 @@ class Window(QMainWindow):
             self.no_results_label.show()
             return
 
+        caches.save_search_results(self.pending_query, products)
+        self.display_results(self.pending_query, products)
+
+    def display_results(self, query, products):
+        """Shows result cards, with the bookmarked ones already marked."""
+        self.scroll_container.clear()
+        self.result_cards = {}
+        self.no_results_label.setVisible(not products)
+
+        saved_keys = bookmarks.bookmarked_keys()
         for product in products:
             card = ProductCard(
                 product["storeName"],
@@ -319,7 +457,17 @@ class Window(QMainWindow):
                 product["productURL"],
                 product["color"],
             )
+            key = database.product_key(product)
+            card.set_bookmarked(key in saved_keys)
+            card.bookmark_toggled.connect(
+                lambda state, p=product: self.on_bookmark_toggled(p, state)
+            )
+            self.result_cards[key] = card
             self.scroll_container.add_item(card)
+
+        self.displayed_query = query
+        self.displayed_updated_at = caches.last_updated(query)
+        self._update_continuous_button()
 
     def on_error(self, message):
         print(f"[!] Search failed: {message}")
@@ -329,9 +477,12 @@ class Window(QMainWindow):
         self.loading_hint.hide()
 
 
-def start_gui():
-    """Starts the graphical user interface"""
-    app = QApplication(sys.argv)
+def start_gui(apply_saved_settings=True):
+    """Starts the graphical user interface. The settings saved in the database are
+    applied first, unless the caller (the CLI) already applied them."""
+    if apply_saved_settings:
+        user_settings.apply_saved_settings()
+    app = QApplication.instance() or QApplication(sys.argv)
     app.setWindowIcon(emoji_icon("🛒"))
     window = Window()
     window.show()

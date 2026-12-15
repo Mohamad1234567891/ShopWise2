@@ -33,7 +33,6 @@ VENV_PYTHON = BIN_DIR / ("python.exe" if IS_WINDOWS else "python")
 
 # Packages the app needs; each one is imported at the end as a sanity check.
 PACKAGES_TO_VERIFY = [
-    "ddgs",
     "playwright",
     "bs4",
     "httpx",
@@ -44,6 +43,7 @@ PACKAGES_TO_VERIFY = [
     "langdetect",
     "argostranslate",
     "PySide6",
+    "rich",
 ]
 
 # Optional Argos Translate models (used to translate reviews into English).
@@ -289,22 +289,6 @@ def verify():
             "'pip install -r requirements.txt' again."
         )
 
-    # Extra check: the CLI also imports 'rich', which is not listed in
-    # requirements.txt. Only warn - do not fail the whole setup for it.
-    rich = subprocess.run(
-        [str(VENV_PYTHON), "-c", "import rich"], cwd=ROOT, capture_output=True
-    )
-    if rich.returncode != 0:
-        warn(
-            "Heads-up: the CLI also imports 'rich', but it is not in requirements.txt."
-        )
-        warn(
-            "If the CLI later fails with 'No module named rich', activate the "
-            "environment and run: pip install rich"
-        )
-    else:
-        print("        [OK]  rich (already available)", flush=True)
-
 
 def final_summary(started):
     log()
@@ -326,7 +310,7 @@ def final_summary(started):
     log("    python -m src.cli GUI            # open the graphical interface")
     log()
     log("NOTE: if running ShopWise later gives an error like")
-    log('"ModuleNotFoundError: No module named ..." (for example ddgs), it')
+    log('"ModuleNotFoundError: No module named ...", it')
     log("means the virtual environment is not active - activate it first.")
     log(f"(Setup finished in {time.perf_counter() - started:.1f}s)")
 

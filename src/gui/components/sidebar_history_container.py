@@ -1,16 +1,20 @@
-
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QScrollArea, QVBoxLayout, QWidget
 
 from src.gui.components.sidebar_history_card import SidebarHistoryCard
 
 
 class SidebarHistoryContainer(QScrollArea):
+    """Scrollable list of SidebarHistoryCards, each identified by a key (the
+    continuous search id). Emits card_clicked(key) and card_removed(key)."""
+
+    card_clicked = Signal(object)
+    card_removed = Signal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
 
-        self.cards = []
+        self.cards = {}
 
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.NoFrame)
@@ -37,21 +41,31 @@ class SidebarHistoryContainer(QScrollArea):
 
         self.setWidget(self.content_widget)
 
-    def add_card(self, product_name: str):
+    def add_card(self, product_name: str, key=None):
+        key = product_name if key is None else key
+        if key in self.cards:
+            return self.cards[key]
+
         card = SidebarHistoryCard(product_name)
 
         # Connect the X button to remove this exact card
-        card.remove_requested.connect(
-            lambda _name, current_card=card: self._remove_card(current_card)
-        )
+        card.remove_requested.connect(lambda _name, k=key: self._on_remove(k))
+        card.clicked.connect(lambda _name, k=key: self.card_clicked.emit(k))
 
-        self.cards.append(card)
+        self.cards[key] = card
         self.cards_layout.addWidget(card)
 
         return card
 
-    def _remove_card(self, card):
-        if card in self.cards:
-            self.cards.remove(card)
+    def card(self, key):
+        return self.cards.get(key)
+
+    def remove_card(self, key):
+        card = self.cards.pop(key, None)
+        if card is not None:
             self.cards_layout.removeWidget(card)
             card.deleteLater()
+
+    def _on_remove(self, key):
+        self.remove_card(key)
+        self.card_removed.emit(key)

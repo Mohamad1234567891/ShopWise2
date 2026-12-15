@@ -8,3 +8,4 @@ nltk
 requests
 langdetect
 argostranslate
+rich

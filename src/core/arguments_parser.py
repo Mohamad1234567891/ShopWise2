@@ -33,27 +33,36 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse command-line arguments.
 
     Usage: python -m src.cli <product name> [options]
+           python -m src.cli --bookmarks | --continuous-searches | --settings
 
-    Mandatory: product name. Everything else is optional and defaults to the
-    values in settings.py (or False for flags).
+    A product name is needed unless one of the ShopWise2 menus is opened. Everything
+    else is optional and defaults to the values in settings.py (or the values saved
+    from the Settings panel / menu).
     """
 
     parser = argparse.ArgumentParser(
         prog="python -m src.cli",
-        description="ShopWise - search a product across stores and compare results.",
+        description="ShopWise2 - search a product across stores and compare results.",
         epilog=(
             "examples:\n"
             "  python -m src.cli iphone 15\n"
             "  python -m src.cli GUI\n"
             '  python -m src.cli "gaming mouse" --max-products 10 -g\n'
-            "  python -m src.cli laptop --max-pages 3 -b 4 -r 20 -v"
+            "  python -m src.cli laptop --max-pages 3 -b 4 -r 20 -v\n"
+            "  python -m src.cli --bookmarks\n"
+            "  python -m src.cli --continuous-searches\n"
+            "  python -m src.cli --settings\n"
+            "\n"
+            "after a search: type a product number to open it, 'b <number>' to\n"
+            "bookmark it, 'c' to make the search a continues search, 's' to search\n"
+            "again or 'q' to quit."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
 
     parser.add_argument(
         "product_name",
-        nargs="+",
+        nargs="*",
         metavar="PRODUCT_NAME",
         help="name of the product to search for (quotes are optional for multiple words); use the keyword GUI instead to open the graphical interface",
     )
@@ -128,10 +137,32 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         help="keep clusters priced below this x the main cluster median (default: 2.2)",
     )
 
+    menus = parser.add_argument_group("ShopWise2 menus")
+    menus.add_argument(
+        "--bookmarks",
+        action="store_true",
+        help="show the bookmarked products (open or remove them)",
+    )
+    menus.add_argument(
+        "--continuous-searches",
+        action="store_true",
+        help="show the continues searches and their alerts (view, remove)",
+    )
+    menus.add_argument(
+        "--settings",
+        action="store_true",
+        help="edit the settings (saved in the database, used by the GUI too)",
+    )
+
     args = parser.parse_intermixed_args(argv)
 
     args.product_name = " ".join(args.product_name).strip()
-    if not args.product_name:
-        parser.error("PRODUCT_NAME must not be empty")
+    if not args.product_name and not (
+        args.bookmarks or args.continuous_searches or args.settings
+    ):
+        parser.error(
+            "PRODUCT_NAME is required (or use --bookmarks, --continuous-searches or "
+            "--settings)"
+        )
 
     return args

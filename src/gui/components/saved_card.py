@@ -14,7 +14,6 @@ from PySide6.QtNetwork import QNetworkReply
 from PySide6.QtWidgets import (
     QGraphicsOpacityEffect,
     QHBoxLayout,
-    QLabel,
     QPushButton,
     QStyle,
     QVBoxLayout,
@@ -164,7 +163,8 @@ class SidebarProductCard(ProductCard):
         # 1. Resize card for the narrow sidebar width
         self.setMinimumSize(0, 116)
         self.setMaximumSize(16777215, 132)
-        self.setGraphicsEffect(None)
+        self.setGraphicsEffect(None)  # Qt deletes the inherited glow shadow here
+        self.shadow = None
 
         # Accent border color inherited from self.color_theme
         accent_map = {

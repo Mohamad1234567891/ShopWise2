@@ -1,16 +1,19 @@
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton
 
 
 class SidebarHistoryCard(QFrame):
+    """One continuous search in the left sidebar: click it to show its latest
+    results, '×' removes it. A dot marks it when it found something new."""
 
     remove_requested = Signal(str)
+    clicked = Signal(str)
 
     def __init__(self, product_name: str, parent=None):
         super().__init__(parent)
 
         self.product_name = product_name
+        self.setCursor(Qt.PointingHandCursor)
 
         self.setObjectName("SidebarHistoryCard")
         self.setMinimumHeight(58)
@@ -28,6 +31,12 @@ class SidebarHistoryCard(QFrame):
         self.name_label.setToolTip(product_name)
 
         layout.addWidget(self.name_label, 1)
+
+        # "New results" dot, shown by set_alert()
+        self.alert_label = QLabel("●")
+        self.alert_label.setObjectName("AlertDot")
+        self.alert_label.hide()
+        layout.addWidget(self.alert_label)
 
         # Remove button
         self.remove_button = QPushButton("×")
@@ -80,4 +89,22 @@ class SidebarHistoryCard(QFrame):
             QPushButton#RemoveButton:pressed {
                 background-color: #63313b;
             }
+
+            QLabel#AlertDot {
+                color: #38bdf8;
+                font-size: 12px;
+                background: transparent;
+                border: none;
+            }
         """)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit(self.product_name)
+        super().mousePressEvent(event)
+
+    def set_alert(self, message: str | None):
+        """Shows the dot (with the message as tooltip), or hides it with None."""
+        self.alert_label.setVisible(bool(message))
+        self.setToolTip(message or "")
+        self.name_label.setToolTip(message or self.product_name)
